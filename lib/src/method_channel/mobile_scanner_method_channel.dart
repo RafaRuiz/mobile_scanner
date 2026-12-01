@@ -278,6 +278,7 @@ class MethodChannelMobileScanner extends MobileScannerPlatform {
   Future<BarcodeCapture?> analyzeImage(
     String path, {
     List<BarcodeFormat> formats = const <BarcodeFormat>[],
+    bool tryInverted = false,
   }) async {
     try {
       final result = await methodChannel.invokeMapMethod<Object?, Object?>(
@@ -291,6 +292,7 @@ class MethodChannelMobileScanner extends MobileScannerPlatform {
                     for (final BarcodeFormat format in formats)
                       if (format != BarcodeFormat.unknown) format.rawValue,
                   ],
+          'tryInverted': tryInverted,
         },
       );
 

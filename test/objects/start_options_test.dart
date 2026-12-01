@@ -34,6 +34,7 @@ void main() {
         'torch': false,
         'autoTorch': false,
         'invertImage': false,
+        'alternateInvertedFrames': false,
         'autoZoom': false,
         'initialZoom': null,
       });
@@ -247,6 +248,26 @@ void main() {
       );
 
       expect(options.toMap()['autoTorch'], isTrue);
+    });
+
+    test('toMap includes alternateInvertedFrames (fork) when enabled', () {
+      const options = StartOptions(
+        cameraDirection: CameraFacing.back,
+        cameraLensType: CameraLensType.any,
+        cameraResolution: null,
+        detectionSpeed: DetectionSpeed.normal,
+        detectionTimeoutMs: 250,
+        formats: [],
+        returnImage: false,
+        torchEnabled: false,
+        invertImage: false,
+        autoZoom: false,
+        initialZoom: null,
+        alternateInvertedFrames: true,
+      );
+
+      expect(options.toMap()['alternateInvertedFrames'], isTrue);
+      expect(options.toMap()['invertImage'], isFalse);
     });
   });
 }

@@ -37,6 +37,7 @@ class MobileScannerController extends ValueNotifier<MobileScannerState> {
     this.torchEnabled = false,
     this.autoTorch = false,
     this.invertImage = false,
+    this.alternateInvertedFrames = true,
     this.autoZoom = false,
     this.initialZoom,
   }) : detectionTimeoutMs =
@@ -116,7 +117,25 @@ class MobileScannerController extends ValueNotifier<MobileScannerState> {
   /// performance cost, as frames need to be altered during processing.
   ///
   /// Defaults to false and is only supported on Android.
+  ///
+  /// When true, it takes precedence over [alternateInvertedFrames].
   final bool invertImage;
+
+  /// Whether every other analyzed frame is color-inverted (normal, inverted,
+  /// normal, ...), so that both black-on-white and white-on-black barcodes
+  /// (such as laser-marked DataMatrix codes) are read, without knowing in
+  /// advance which one comes next.
+  ///
+  /// This is an addition of this fork (RafaRuiz/mobile_scanner), not part of
+  /// upstream mobile_scanner. Unlike [invertImage], which inverts every frame,
+  /// the normal frames keep being analyzed, so normal codes are still read.
+  ///
+  /// [analyzeImage] also tries the image inverted when nothing is found in it.
+  ///
+  /// Ignored when [invertImage] is true.
+  ///
+  /// Defaults to true in this fork. Supported on Android, iOS and MacOS.
+  final bool alternateInvertedFrames;
 
   /// Whether the flashlight should be turned on when the camera is started.
   ///
@@ -367,6 +386,9 @@ class MobileScannerController extends ValueNotifier<MobileScannerState> {
   /// image.
   /// If the [formats] are omitted or empty, all formats are detected.
   ///
+  /// With [alternateInvertedFrames], an image in which nothing is found is
+  /// analyzed once more, color-inverted.
+  ///
   /// This is only supported on Android, physical iOS devices and MacOS.
   /// This is not supported on the iOS Simulator, due to restrictions on the
   /// Simulator.
@@ -382,7 +404,11 @@ class MobileScannerController extends ValueNotifier<MobileScannerState> {
     String path, {
     List<BarcodeFormat> formats = const <BarcodeFormat>[],
   }) {
-    return MobileScannerPlatform.instance.analyzeImage(path, formats: formats);
+    return MobileScannerPlatform.instance.analyzeImage(
+      path,
+      formats: formats,
+      tryInverted: alternateInvertedFrames && !invertImage,
+    );
   }
 
   /// Build a camera preview widget.
@@ -546,6 +572,7 @@ class MobileScannerController extends ValueNotifier<MobileScannerState> {
       torchEnabled: torchEnabled,
       autoTorch: autoTorch,
       invertImage: invertImage,
+      alternateInvertedFrames: alternateInvertedFrames,
       autoZoom: autoZoom,
       initialZoom: initialZoom,
     );

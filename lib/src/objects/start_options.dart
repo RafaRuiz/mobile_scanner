@@ -21,6 +21,7 @@ class StartOptions {
     required this.autoZoom,
     required this.initialZoom,
     this.autoTorch = false,
+    this.alternateInvertedFrames = false,
   });
 
   /// The direction for the camera.
@@ -41,6 +42,12 @@ class StartOptions {
   /// Invert image colors for analyzer to support white-on-black barcodes, which
   /// are not supported by MLKit.
   final bool invertImage;
+
+  /// Whether every other analyzed frame is color-inverted (normal, inverted,
+  /// normal, ...), to read both black-on-white and white-on-black barcodes.
+  ///
+  /// Ignored when [invertImage] is true. An addition of this fork.
+  final bool alternateInvertedFrames;
 
   /// The detection speed for the scanner.
   final DetectionSpeed detectionSpeed;
@@ -92,6 +99,7 @@ class StartOptions {
       'torch': torchEnabled,
       'autoTorch': autoTorch,
       'invertImage': invertImage,
+      'alternateInvertedFrames': alternateInvertedFrames,
       'autoZoom': autoZoom,
       'initialZoom': initialZoom,
     };

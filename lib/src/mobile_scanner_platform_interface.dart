@@ -54,10 +54,15 @@ abstract class MobileScannerPlatform extends PlatformInterface {
   ///
   /// If [formats] is empty, all barcode formats will be detected.
   ///
+  /// If [tryInverted] is true and no barcode is found in the image,
+  /// the image is analyzed once more with its colors inverted,
+  /// to find white-on-black barcodes. An addition of this fork.
+  ///
   /// Returns the barcodes that were found in the image.
   Future<BarcodeCapture?> analyzeImage(
     String path, {
     List<BarcodeFormat> formats = const <BarcodeFormat>[],
+    bool tryInverted = false,
   }) {
     throw UnimplementedError('analyzeImage() has not been implemented.');
   }

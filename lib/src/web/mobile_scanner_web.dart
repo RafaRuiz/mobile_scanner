@@ -325,6 +325,7 @@ class MobileScannerWeb extends MobileScannerPlatform {
   Future<BarcodeCapture?> analyzeImage(
     String path, {
     List<BarcodeFormat> formats = const <BarcodeFormat>[],
+    bool tryInverted = false,
   }) {
     throw UnsupportedError('analyzeImage() is not supported on the web.');
   }
