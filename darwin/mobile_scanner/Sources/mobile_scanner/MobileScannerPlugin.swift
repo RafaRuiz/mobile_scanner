@@ -242,6 +242,17 @@ public class MobileScannerPlugin: NSObject, FlutterPlugin, FlutterStreamHandler,
 
     var nextScanTime = 0.0
     var imagesCurrentlyBeingProcessed = false
+
+    /// Fork: whether every other analyzed frame is colour-inverted (normal, inverted, normal, ...), so white-on-black
+    /// codes are read as well as normal ones. Set by `start`.
+    var alternateInvertedFrames: Bool = false
+
+    /// Whether the next analyzed frame is the inverted one. Used on ``sampleBufferQueue`` only.
+    private var invertNextFrame: Bool = false
+
+    /// Makes the inverted frames. Used on ``sampleBufferQueue`` only. Lazy, so registering the plugin at app launch
+    /// doesn't set up Core Image: the first inverted frame does.
+    private lazy var invertedFrameMaker: InvertedFrameMaker = InvertedFrameMaker()
     
     // Gets called when a new image is added to the buffer
     public func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
@@ -261,6 +272,14 @@ public class MobileScannerPlugin: NSObject, FlutterPlugin, FlutterStreamHandler,
             nextScanTime = currentTime + timeoutSeconds
             imagesCurrentlyBeingProcessed = true
             let bufferToProcess = latestBuffer
+
+            // Fork: every other analyzed frame is colour-inverted (normal, inverted, ...). The inverted copy is made
+            // here, on the serial frame queue (about 1 ms: a vImage table lookup into a reused pixel buffer pool), and
+            // only Vision reads it: the returned image and the coordinates stay those of the frame as the camera saw it.
+            let invertFrame: Bool = alternateInvertedFrames && invertNextFrame
+            invertNextFrame = alternateInvertedFrames && !invertNextFrame
+            let invertedBuffer: CVPixelBuffer? = invertFrame ? invertedFrameMaker.invertedCopy(of: imageBuffer) : nil
+
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                 guard let self = self else {
                     return
@@ -280,7 +299,12 @@ public class MobileScannerPlugin: NSObject, FlutterPlugin, FlutterStreamHandler,
                     return
                 }
                 
-                let imageRequestHandler = VNImageRequestHandler(cgImage: currentImage)
+                let imageRequestHandler: VNImageRequestHandler
+                if let invertedBuffer = invertedBuffer {
+                    imageRequestHandler = VNImageRequestHandler(cvPixelBuffer: invertedBuffer, options: [:])
+                } else {
+                    imageRequestHandler = VNImageRequestHandler(cgImage: currentImage)
+                }
                 
                 do {
                     let barcodeRequest: VNDetectBarcodesRequest = VNDetectBarcodesRequest(completionHandler: { [weak self] (request, error) in
@@ -475,6 +499,14 @@ public class MobileScannerPlugin: NSObject, FlutterPlugin, FlutterStreamHandler,
         }()
         symbologies = argReader.toSymbology()
         MobileScannerPlugin.returnImage = argReader.bool(key: "returnImage") ?? false
+        // Fork: the alternation starts on a normal frame. Like on Android, upstream's invertImage turns it off (upstream
+        // ignores invertImage on iOS and macOS: Vision reads only what it is given).
+        let invertImage: Bool = argReader.bool(key: "invertImage") ?? false
+        let alternate: Bool = !invertImage && (argReader.bool(key: "alternateInvertedFrames") ?? false)
+        sampleBufferQueue.sync {
+            alternateInvertedFrames = alternate
+            invertNextFrame = false
+        }
 
         timeoutSeconds = Double(timeoutMs) / 1000.0
         detectionSpeed = DetectionSpeed(rawValue: speed)!
@@ -1020,6 +1052,8 @@ public class MobileScannerPlugin: NSObject, FlutterPlugin, FlutterStreamHandler,
 #else
         let argReader = MapArgumentReader(call.arguments as? [String: Any])
         let symbologies:[VNBarcodeSymbology] = argReader.toSymbology()
+        // Fork: try the picture colour-inverted when nothing is found in it.
+        let tryInverted: Bool = argReader.bool(key: "tryInverted") ?? false
 
         guard let filePath: String = argReader.string(key: "filePath") else {
             result(nil)
@@ -1052,7 +1086,15 @@ public class MobileScannerPlugin: NSObject, FlutterPlugin, FlutterStreamHandler,
                     return
                 }
 
-                guard let barcodes: [VNBarcodeObservation] = request.results as? [VNBarcodeObservation] else {
+                // Fork: with tryInverted, a picture in which nothing is found is analyzed once more, colour-inverted.
+                var observations: [VNBarcodeObservation]? = request.results as? [VNBarcodeObservation]
+                if tryInverted && (observations?.isEmpty ?? true),
+                   let inverted: [VNBarcodeObservation] = try? MobileScannerPlugin.detectBarcodes(
+                    in: ciImage.invertedForBarcodes(), symbologies: symbologies) {
+                    observations = inverted
+                }
+
+                guard let barcodes: [VNBarcodeObservation] = observations else {
                     DispatchQueue.main.async {
                         result([
                             "name": "barcode",
@@ -1094,6 +1136,16 @@ public class MobileScannerPlugin: NSObject, FlutterPlugin, FlutterStreamHandler,
             }
         }
 #endif
+    }
+
+    /// Fork: the barcodes Vision finds in `image`, synchronously.
+    private static func detectBarcodes(in image: CIImage, symbologies: [VNBarcodeSymbology]) throws -> [VNBarcodeObservation] {
+        let request: VNDetectBarcodesRequest = VNDetectBarcodesRequest()
+        if !symbologies.isEmpty {
+            request.symbologies = symbologies
+        }
+        try VNImageRequestHandler(ciImage: image, orientation: .up, options: [:]).perform([request])
+        return request.results ?? []
     }
 
     // Observer for torch state
