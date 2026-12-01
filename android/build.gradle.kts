@@ -33,6 +33,7 @@ android {
     defaultConfig {
         minSdk = 23
         consumerProguardFiles("proguard-rules.pro")
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     testOptions {
@@ -50,6 +51,14 @@ android {
             }
         }
     }
+}
+
+// Fork: the frames of the analyzer benchmark (androidTest bench/AnalyzerBenchmark) live outside the repository.
+// Through the new DSL types: with AGP 9 the `android` accessor's source sets can't be cast to the old API's.
+val benchCorpus: String? = findProperty("dev.steenbakker.mobile_scanner.benchCorpus")?.toString()
+if (benchCorpus != null) {
+    extensions.getByType(com.android.build.api.dsl.LibraryExtension::class.java)
+        .sourceSets.getByName("androidTest").assets.srcDir(benchCorpus)
 }
 
 // Configured through `extensions` rather than a `kotlin { }` block, because the
@@ -93,4 +102,8 @@ dependencies {
     testImplementation("org.robolectric:robolectric:4.17")
     testImplementation("junit:junit:4.13.2")
     testRuntimeOnly("org.junit.vintage:junit-vintage-engine:6.1.3")
+
+    androidTestImplementation("androidx.test:runner:1.7.0")
+    androidTestImplementation("androidx.test.ext:junit:1.3.0")
+    androidTestImplementation("junit:junit:4.13.2")
 }
