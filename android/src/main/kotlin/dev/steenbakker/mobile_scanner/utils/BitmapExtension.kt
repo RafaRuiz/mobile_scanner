@@ -20,7 +20,8 @@ fun invertBitmapColors(bitmap: Bitmap): Bitmap {
     }
     val paint = Paint().apply { colorFilter = ColorMatrixColorFilter(colorMatrix) }
 
-    val invertedBitmap = createBitmap(bitmap.width, bitmap.height, bitmap.config!!)
+    // Bitmap.config is nullable (SDK 36 stubs), e.g. for a hardware bitmap: fall back to ARGB_8888 instead of crashing.
+    val invertedBitmap = createBitmap(bitmap.width, bitmap.height, bitmap.config ?: Bitmap.Config.ARGB_8888)
     val canvas = Canvas(invertedBitmap)
     canvas.drawBitmap(bitmap, 0f, 0f, paint)
 

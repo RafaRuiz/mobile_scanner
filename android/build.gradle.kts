@@ -79,12 +79,12 @@ dependencies {
         implementation("com.google.mlkit:barcode-scanning:17.3.0")
     }
 
-    implementation("androidx.camera:camera-lifecycle:1.6.1")
-    implementation("androidx.camera:camera-camera2:1.6.1")
+    implementation("androidx.camera:camera-lifecycle:1.7.0")
+    implementation("androidx.camera:camera-camera2:1.7.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
 
     testImplementation("org.jetbrains.kotlin:kotlin-test")
-    testImplementation("org.mockito:mockito-core:5.24.0")
+    testImplementation("org.mockito:mockito-core:5.25.0")
 
     // Robolectric provides real implementations of the Android framework
     // classes (Rect, Point, ArrayMap) that the stub android.jar throws on.
