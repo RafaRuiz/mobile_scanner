@@ -3,6 +3,7 @@ package dev.steenbakker.mobile_scanner
 import android.app.Activity
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Rect
 import android.hardware.SensorManager
 import android.media.Image
@@ -44,6 +45,7 @@ import com.google.mlkit.vision.common.InputImage
 import dev.steenbakker.mobile_scanner.objects.DetectionSpeed
 import dev.steenbakker.mobile_scanner.objects.MobileScannerErrorCodes
 import dev.steenbakker.mobile_scanner.objects.MobileScannerStartParameters
+import dev.steenbakker.mobile_scanner.utils.InvertedFrameBuilder
 import dev.steenbakker.mobile_scanner.utils.invertBitmapColors
 import dev.steenbakker.mobile_scanner.utils.rotateBitmap
 import dev.steenbakker.mobile_scanner.utils.serialize
@@ -53,7 +55,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.io.InputStream
+import java.util.concurrent.Executor
 import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadFactory
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.roundToInt
 
@@ -79,17 +87,43 @@ class MobileScanner(
     @VisibleForTesting
     internal var surfaceProducer: TextureRegistry.SurfaceProducer? = null
     @VisibleForTesting
+    @Volatile
     internal var scanner: BarcodeScanner? = null
+    @Volatile
     private var lastScanned: List<String?>? = null
+    @Volatile
     private var scannerTimeout = false
     private var imageAnalysis: ImageAnalysis? = null
     private var analysisExecutor = Executors.newSingleThreadExecutor()
     private var autoTorch: AutoTorch? = null
     private var torchStateCallback: TorchStateCallback? = null
 
+    /// Runs ML Kit's listeners for the camera frames (fork): off the main thread, which Dart shares since Flutter 3.29,
+    /// so a busy UI never holds a frame open (CameraX hands over no new frame until the last one is closed). One thread,
+    /// so frames stay in order. It ends itself after 5 s idle and is never shut down, so a late listener is never refused.
+    private val listenerExecutor: Executor = ThreadPoolExecutor(
+        0, 1, 5L, TimeUnit.SECONDS, LinkedBlockingQueue<Runnable>(),
+        ThreadFactory { runnable: Runnable -> Thread(runnable, "mobile_scanner-results") },
+    )
+
     /// Configurable variables
+    @Volatile
     var scanWindow: List<Float>? = null
     private var invertImage: Boolean = false
+
+    /// Fork: every other analyzed frame is colour-inverted (normal, inverted, normal, ...), so black-on-white and
+    /// white-on-black codes are both read without choosing one up front. Ignored when [invertImage] is on.
+    @Volatile
+    private var alternateInvertedFrames: Boolean = false
+
+    /// Whether the next analyzed frame is the inverted one. Flips on every analyzed frame with [alternateInvertedFrames].
+    private var invertNextFrame: Boolean = false
+
+    /// Builds the inverted frames from the Y plane (255 - Y as NV21), reusing one buffer. A new one per start(), so a
+    /// frame of an earlier session that ML Kit may still be reading is never overwritten. Used on the analyzer only.
+    @VisibleForTesting
+    @Volatile
+    internal var invertedFrameBuilder: InvertedFrameBuilder = InvertedFrameBuilder()
     private var detectionSpeed: DetectionSpeed = DetectionSpeed.NO_DUPLICATES
     private var detectionTimeout: Long = 250
     private var returnImage = false
@@ -139,6 +173,12 @@ class MobileScanner(
             }, detectionTimeout)
         }
 
+        // Fork: with alternateInvertedFrames, every other analyzed frame is colour-inverted (normal, inverted, ...).
+        // Only frames that are analyzed count, so a frame skipped above doesn't break the alternation.
+        val alternate: Boolean = alternateInvertedFrames && !invertImage
+        val invertFrame: Boolean = alternate && invertNextFrame
+        invertNextFrame = alternate && !invertNextFrame
+
         // Create InputImage directly from ImageProxy for better performance
         // Only convert to Bitmap if we need to invert colors
         var invertedBitmap: Bitmap? = null
@@ -165,6 +205,9 @@ class MobileScanner(
                     bitmap.recycle()
                 }
                 InputImage.fromBitmap(invertedBitmap, imageProxy.imageInfo.rotationDegrees)
+            } else if (invertFrame) {
+                // ML Kit only reads the luminance: 255 - Y from the Y plane, no Bitmap, no allocation per frame.
+                invertedFrameBuilder.build(mediaImage, imageProxy.imageInfo.rotationDegrees)
             } else {
                 inputImageFactory(mediaImage, imageProxy.imageInfo.rotationDegrees)
             }
@@ -181,7 +224,7 @@ class MobileScanner(
         }
 
         try {
-            barcodeScanner.process(inputImage).addOnSuccessListener { barcodes ->
+            barcodeScanner.process(inputImage).addOnSuccessListener(listenerExecutor) { barcodes ->
                 try {
                     if (detectionSpeed == DetectionSpeed.NO_DUPLICATES) {
                         val newScannedBarcodes = barcodes.mapNotNull {
@@ -237,6 +280,7 @@ class MobileScanner(
                         var outputBitmap: Bitmap? = null
                         try {
                             // Get bitmap for image return. reuse inverted bitmap if available, otherwise create from imageProxy
+                            // (fork: an alternated inverted frame has no bitmap, so it returns the frame as seen)
                             baseBitmap = invertedBitmap ?: imageProxy.toBitmap()
 
                             // Rotate the bitmap based on the camera's rotation degrees
@@ -277,12 +321,12 @@ class MobileScanner(
                     releaseFrame()
                     mobileScannerErrorCallback(error.localizedMessage ?: error.toString())
                 }
-            }.addOnFailureListener { e ->
+            }.addOnFailureListener(listenerExecutor) { e ->
                 releaseFrame()
                 mobileScannerErrorCallback(
                     e.localizedMessage ?: e.toString()
                 )
-            }.addOnCanceledListener {
+            }.addOnCanceledListener(listenerExecutor) {
                 // A canceled task calls neither the success nor the failure
                 // listener, so the frame must be released here as well.
                 releaseFrame()
@@ -424,6 +468,7 @@ class MobileScanner(
         cameraResolutionWanted: Size?,
         invertImage: Boolean,
         initialZoom: Double?,
+        alternateInvertedFrames: Boolean = false,
     ) {
         this.detectionSpeed = detectionSpeed
         this.detectionTimeout = detectionTimeout
@@ -459,6 +504,8 @@ class MobileScanner(
         }
 
         isPaused = false
+
+        resetFrameAlternation(alternateInvertedFrames)
 
         lastScanned = null
         scanner = barcodeScannerFactory(barcodeScannerOptions)
@@ -611,6 +658,16 @@ class MobileScanner(
             )
         }, mainExecutor)
 
+    }
+
+    /**
+     * Fork: sets up the alternation of a new session. It starts on a normal frame, with a fresh inverted-frame buffer.
+     */
+    @VisibleForTesting
+    internal fun resetFrameAlternation(alternateInvertedFrames: Boolean) {
+        this.alternateInvertedFrames = alternateInvertedFrames
+        invertNextFrame = false
+        invertedFrameBuilder = InvertedFrameBuilder()
     }
 
     /**
@@ -768,7 +825,8 @@ class MobileScanner(
         image: Uri,
         scannerOptions: BarcodeScannerOptions?,
         onSuccess: AnalyzerSuccessCallback,
-        onError: AnalyzerErrorCallback) {
+        onError: AnalyzerErrorCallback,
+        tryInverted: Boolean = false) {
         val inputImage: InputImage
 
         try {
@@ -783,12 +841,54 @@ class MobileScanner(
         val barcodeScanner: BarcodeScanner = barcodeScannerFactory(scannerOptions)
 
         barcodeScanner.process(inputImage).addOnSuccessListener { barcodes ->
+            if (barcodes.isEmpty() && tryInverted) {
+                // Fork: nothing in the picture as it is, so try it colour-inverted (white-on-black codes). Decoding and
+                // inverting a photo takes a while: not on the main thread.
+                listenerExecutor.execute { analyzeInvertedImage(image, barcodeScanner, onSuccess, onError) }
+                return@addOnSuccessListener
+            }
+            barcodeScanner.close()
+
             val barcodeMap = barcodes.map { barcode -> barcode.data }
 
             onSuccess(barcodeMap)
         }.addOnFailureListener { e ->
+            barcodeScanner.close()
+            onError(e.localizedMessage ?: e.toString())
+        }
+    }
+
+    /**
+     * Fork: analyzes the picture at [image] colour-inverted, with [barcodeScanner], which it closes when done.
+     */
+    private fun analyzeInvertedImage(
+        image: Uri,
+        barcodeScanner: BarcodeScanner,
+        onSuccess: AnalyzerSuccessCallback,
+        onError: AnalyzerErrorCallback,
+    ) {
+        val inverted: Bitmap = try {
+            val original: Bitmap = activity.contentResolver.openInputStream(image).use { stream: InputStream? ->
+                BitmapFactory.decodeStream(stream)
+            } ?: throw IOException("Cannot decode $image")
+            try {
+                invertBitmapColors(original)
+            } finally {
+                original.recycle()
+            }
+        } catch (_: Exception) {
+            // The picture was already read once: with no inverted copy, report what was found, which is nothing.
+            barcodeScanner.close()
+            onSuccess(emptyList())
+            return
+        }
+
+        barcodeScanner.process(InputImage.fromBitmap(inverted, 0)).addOnSuccessListener { barcodes ->
+            onSuccess(barcodes.map { barcode -> barcode.data })
+        }.addOnFailureListener { e ->
             onError(e.localizedMessage ?: e.toString())
         }.addOnCompleteListener {
+            inverted.recycle()
             barcodeScanner.close()
         }
     }

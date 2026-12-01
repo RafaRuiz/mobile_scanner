@@ -183,6 +183,8 @@ class MobileScannerHandler(
             null
         }
         val invertImage: Boolean = call.argument<Boolean>("invertImage") ?: false
+        // Fork: every other frame inverted (normal, inverted, ...). Off unless asked for, as before this key existed.
+        val alternateInvertedFrames: Boolean = call.argument<Boolean>("alternateInvertedFrames") ?: false
         val initialZoom: Double? = call.argument<Double?>("initialZoom")
 
         val barcodeScannerOptions: BarcodeScannerOptions? = buildBarcodeScannerOptions(formats, autoZoom)
@@ -255,7 +257,8 @@ class MobileScannerHandler(
             timeout.toLong(),
             cameraResolution,
             invertImage,
-            initialZoom
+            initialZoom,
+            alternateInvertedFrames,
         )
     }
 
@@ -287,12 +290,15 @@ class MobileScannerHandler(
 
         val formats: List<Int>? = call.argument<List<Int>>("formats")
         val filePath: String = call.argument<String>("filePath")!!
+        // Fork: try the picture inverted when nothing is found in it.
+        val tryInverted: Boolean = call.argument<Boolean>("tryInverted") ?: false
 
         mobileScanner!!.analyzeImage(
             Uri.fromFile(File(filePath)),
             buildBarcodeScannerOptions(formats, false),
             analyzeImageSuccessCallback,
-            analyzeImageErrorCallback)
+            analyzeImageErrorCallback,
+            tryInverted)
     }
 
     private fun toggleTorch(result: MethodChannel.Result) {

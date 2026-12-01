@@ -25,6 +25,7 @@ import org.mockito.ArgumentCaptor
 import org.mockito.Mockito
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.util.concurrent.Executor
 
 /*
  * This demonstrates a simple unit test of the Kotlin portion of this plugin's implementation.
@@ -181,13 +182,13 @@ internal class MobileScannerTest {
         Mockito.`when`(imageProxy.imageInfo).thenReturn(imageInfo)
         Mockito.`when`(imageInfo.rotationDegrees).thenReturn(0)
         Mockito.`when`(barcodeScanner.process(inputImage)).thenReturn(processingTask)
-        Mockito.`when`(processingTask.addOnSuccessListener(Mockito.any())).thenReturn(processingTask)
-        Mockito.`when`(processingTask.addOnFailureListener(Mockito.any())).thenReturn(processingTask)
+        Mockito.`when`(processingTask.addOnSuccessListener(Mockito.any(Executor::class.java), Mockito.any())).thenReturn(processingTask)
+        Mockito.`when`(processingTask.addOnFailureListener(Mockito.any(Executor::class.java), Mockito.any())).thenReturn(processingTask)
 
         mobileScanner.captureOutput.analyze(imageProxy)
 
         val failureListener = ArgumentCaptor.forClass(OnFailureListener::class.java)
-        Mockito.verify(processingTask).addOnFailureListener(failureListener.capture())
+        Mockito.verify(processingTask).addOnFailureListener(Mockito.any(Executor::class.java), failureListener.capture())
         failureListener.value.onFailure(IllegalStateException("ML Kit failure"))
 
         Mockito.verify(imageProxy, Mockito.times(1)).close()
@@ -207,15 +208,15 @@ internal class MobileScannerTest {
         Mockito.`when`(imageProxy.imageInfo).thenReturn(imageInfo)
         Mockito.`when`(imageInfo.rotationDegrees).thenReturn(0)
         Mockito.`when`(barcodeScanner.process(inputImage)).thenReturn(processingTask)
-        Mockito.`when`(processingTask.addOnSuccessListener(Mockito.any())).thenReturn(processingTask)
-        Mockito.`when`(processingTask.addOnFailureListener(Mockito.any())).thenReturn(processingTask)
+        Mockito.`when`(processingTask.addOnSuccessListener(Mockito.any(Executor::class.java), Mockito.any())).thenReturn(processingTask)
+        Mockito.`when`(processingTask.addOnFailureListener(Mockito.any(Executor::class.java), Mockito.any())).thenReturn(processingTask)
 
         mobileScanner.captureOutput.analyze(imageProxy)
 
         @Suppress("UNCHECKED_CAST")
         val successListener = ArgumentCaptor.forClass(OnSuccessListener::class.java)
             as ArgumentCaptor<OnSuccessListener<List<Barcode>>>
-        Mockito.verify(processingTask).addOnSuccessListener(successListener.capture())
+        Mockito.verify(processingTask).addOnSuccessListener(Mockito.any(Executor::class.java), successListener.capture())
         successListener.value.onSuccess(emptyList())
 
         Mockito.verify(imageProxy, Mockito.times(1)).close()
@@ -235,14 +236,14 @@ internal class MobileScannerTest {
         Mockito.`when`(imageProxy.imageInfo).thenReturn(imageInfo)
         Mockito.`when`(imageInfo.rotationDegrees).thenReturn(0)
         Mockito.`when`(barcodeScanner.process(inputImage)).thenReturn(processingTask)
-        Mockito.`when`(processingTask.addOnSuccessListener(Mockito.any())).thenReturn(processingTask)
-        Mockito.`when`(processingTask.addOnFailureListener(Mockito.any())).thenReturn(processingTask)
-        Mockito.`when`(processingTask.addOnCanceledListener(Mockito.any())).thenReturn(processingTask)
+        Mockito.`when`(processingTask.addOnSuccessListener(Mockito.any(Executor::class.java), Mockito.any())).thenReturn(processingTask)
+        Mockito.`when`(processingTask.addOnFailureListener(Mockito.any(Executor::class.java), Mockito.any())).thenReturn(processingTask)
+        Mockito.`when`(processingTask.addOnCanceledListener(Mockito.any(Executor::class.java), Mockito.any())).thenReturn(processingTask)
 
         mobileScanner.captureOutput.analyze(imageProxy)
 
         val canceledListener = ArgumentCaptor.forClass(OnCanceledListener::class.java)
-        Mockito.verify(processingTask).addOnCanceledListener(canceledListener.capture())
+        Mockito.verify(processingTask).addOnCanceledListener(Mockito.any(Executor::class.java), canceledListener.capture())
         canceledListener.value.onCanceled()
 
         Mockito.verify(imageProxy, Mockito.times(1)).close()
